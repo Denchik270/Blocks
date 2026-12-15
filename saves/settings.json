@@ -13,10 +13,10 @@
       1
     ],
     "T": [
-      0.0,
-      0.0,
-      0.0,
-      1
+      1,
+      1,
+      1,
+      1.0
     ],
     "S": [
       1,
@@ -97,8 +97,8 @@
     "c:\\Users\\denis\\Desktop\\Blocks\\assets\\avatars\\ava1.png"
   ],
   "volume": 1.0,
-  "menu_volume": 0.2086492801280734,
-  "game_volume": 0.1464174839946902,
+  "menu_volume": 0.0,
+  "game_volume": 0.0,
   "game_mode": "normal",
   "show_next": true,
   "language": "en",
@@ -112,5 +112,5 @@
   ],
   "sequential_playback": true,
   "menu_background": "assets/menu1.jpg",
-  "game_background": "c:\\Users\\denis\\Desktop\\Blocks\\assets\\fon\\fon2.png"
+  "game_background": "c:\\Users\\denis\\Desktop\\Blocks\\assets\\fon1.png"
 }

@@ -24,7 +24,14 @@ from kivy.core.window import Window
 import random
 
 
-
+def _saves_dir():
+    app = App.get_running_app()
+    if app:
+        d = os.path.join(app.user_data_dir, 'saves')
+    else:
+        d = os.path.join(os.path.dirname(__file__), 'saves')
+    os.makedirs(d, exist_ok=True)
+    return d
 
 
 # Обновляем размеры и масштаб при запуске
@@ -308,17 +315,18 @@ class blocksGame(RelativeLayout):
 
     def update_fall_speed(self):
         if self.mode == 'normal':
-            # 1 — заморозка
             if self.speed_level == 1:
                 self.fall_speed = float('inf')
             else:
-                # 2 → 1 шаг/сек, 3 → 2 шага/сек, 4 → 3 шага/сек ...
-                freq = self.speed_level - 1
-                self.fall_speed = 1.0 / freq
+                self.fall_speed = 1.0 / (self.speed_level - 1)
         elif self.mode == 'lightning':
-            # 11 → 11 шагов/сек, 12 → 12 шагов/сек ...
-            freq = self.speed_level
-            self.fall_speed = 1.0 / freq
+            self.fall_speed = 1.0 / self.speed_level
+        elif self.mode == 'gost':
+            # gost падает как normal — можно завязать на gost_level
+            if self.speed_level <= 1:
+                self.fall_speed = 0.8   # не inf! иначе фигура стоит
+            else:
+                self.fall_speed = 1.0 / (self.speed_level - 1)
         self.update_speed_display()
 
     
@@ -585,14 +593,16 @@ class blocksGame(RelativeLayout):
         self.landed_pieces.clear()
    
 
+
     def get_session_filename(self):
-        """Получение имени файла сессии для текущего режима"""
-        mode_session_map = {
-            'normal': 'saves/normal_session.json',
-            'gost': 'saves/gost_session.json',
-            'lightning': 'saves/lightning_session.json'
+        mode_map = {
+            'normal': 'normal_session.json',
+            'gost': 'gost_session.json',
+            'lightning': 'lightning_session.json',
         }
-        return mode_session_map.get(self.mode, 'saves/session.json')
+        name = mode_map.get(self.mode, 'session.json')
+        return os.path.join(_saves_dir(), name)
+
 
     def check_saved_session_for_mode(self):
         """Проверка наличия сохраненной сессии для текущего режима"""
@@ -632,8 +642,6 @@ class blocksGame(RelativeLayout):
                 'gost_mode_settings': self.gost_mode_settings if hasattr(self, 'gost_mode_settings') else None
             }
             
-            if not os.path.exists('saves'):
-                os.makedirs('saves')
                 
             session_file = self.get_session_filename()
             with open(session_file, 'w') as f:
@@ -649,9 +657,6 @@ class blocksGame(RelativeLayout):
             print(f"Trying to load session from: {session_file}")
             
             
-            if not os.path.exists('saves'):
-                os.makedirs('saves')
-            
             if not os.path.exists(session_file):
                 print("Session file not found")
                 return False
@@ -664,12 +669,7 @@ class blocksGame(RelativeLayout):
                 session_data = json.load(f)
             
             self.speed_level = session_data.get('speed_level', 1 if self.mode == 'normal' else 11)
-                
-            with open(session_file, 'r') as f:
-                session_data = json.load(f)
-            
-            self.speed_level = session_data.get('speed_level', 1 if self.mode == 'normal' else 11)  # Дефолтные значения
-            
+                           
             self.mode = session_data.get('mode', 'normal')  # восстановить режим перед остальным
             
 
@@ -826,18 +826,17 @@ class blocksGame(RelativeLayout):
                 self.bg_rect.source = 'assets/fon1.png'
                 self.bg_rect.texture = None
             
-        # Очищаем игровое поле
         self.grid = [[0 for _ in range(self.GRID_WIDTH)] for _ in range(self.GRID_HEIGHT)]
-        
-        # Создаем новые фигуры
         self.next_piece = self.random_piece()
         self.spawn_new_piece()
-        
-        # Обновляем UI
         if hasattr(self, 'score_label'):
             self.score_label.text = 'Score: 0'
-        
-        # Показываем стартовый экран
+
+        # ← добавить:
+        if self.mode == 'gost':
+            self.speed_level = max(1, int(self.gost_level))
+        self.update_fall_speed()
+
         self.create_start_screen()
         self.start_screen_active = True
     
@@ -942,6 +941,7 @@ class blocksGame(RelativeLayout):
             getattr(self, 'next_preview', None),
             getattr(self, 'speed_label', None),
             getattr(self, 'coin_label', None),
+            getattr(self, 'profile_btn', None),
             getattr(self, 'start_screen', None)
         }
 
@@ -997,21 +997,18 @@ class blocksGame(RelativeLayout):
         ]
 
         # --- 5) Функциональные кнопки (с текстом ВНУТРИ) ---
+        # Позиционируем кнопки НАД полем, а не в его середине
+        btn_row_y = self.GRID_Y_OFFSET - btn_size - int(20 * self.scale)
+        btn_spacing = int(70 * self.scale)
+
         func_buttons = [
-            ('Pause', 'assets/buttons.png', side_margin + int(50 * self.scale), self.screen_height - int(550 * self.scale),
-            lambda x: self.start_game(None) if self.start_screen_active else self.toggle_pause(), 1.0, 1.0),
-            ('Menu', 'assets/buttons.png', side_margin + int(135 * self.scale), self.screen_height - int(550 * self.scale),
-            lambda x: (self._save_and_go_menu()), 1.0, 1.0),
-            ('Restart', 'assets/buttons.png', side_margin + int(220 * self.scale), self.screen_height - int(550 * self.scale),
-            lambda x: self.restart_game(), 1.0, 1.0),
-            ('Sound', 'assets/buttons.png', side_margin + int(305 * self.scale), self.screen_height - int(550 * self.scale),
-            lambda x: music_manager.toggle_music('game'), 1.0, 1.0),
-            ('Settings', 'assets/buttons.png', side_margin + int(390 * self.scale), self.screen_height - int(550 * self.scale),
-            lambda x: self.open_settings_from_game(), 1.0, 1.0),
-            ('Swap 1$', 'assets/rotate.png', side_margin + int(170 * self.scale), self.screen_height - int(800 * self.scale),
-            lambda x: self.buy_swap_piece(), 1.15, 1.0),
-            ('Del 2$', 'assets/rotate.png', side_margin + int(250 * self.scale), self.screen_height - int(800 * self.scale),
-            lambda x: self.buy_clear_two_rows(), 1.1, 1.0),
+            ('Pause',    'assets/buttons.png', side_margin + btn_spacing * 0, btn_row_y, lambda x: self.toggle_pause(), 1.0, 1.0),
+            ('Menu',     'assets/buttons.png', side_margin + btn_spacing * 1, btn_row_y, lambda x: self._save_and_go_menu(), 1.0, 1.0),
+            ('Restart',  'assets/buttons.png', side_margin + btn_spacing * 2, btn_row_y, lambda x: self.restart_game(), 1.0, 1.0),
+            ('Sound',    'assets/buttons.png', side_margin + btn_spacing * 3, btn_row_y, lambda x: music_manager.toggle_music('game'), 1.0, 1.0),
+            ('Settings', 'assets/buttons.png', side_margin + btn_spacing * 4, btn_row_y, lambda x: self.open_settings_from_game(), 1.0, 1.0),
+            ('Swap 1$',  'assets/rotate.png', side_margin + int(170 * self.scale), btn_row_y - btn_size - int(20 * self.scale), lambda x: self.buy_swap_piece(), 1.15, 1.0),
+            ('Del 2$',   'assets/rotate.png', side_margin + int(250 * self.scale), btn_row_y - btn_size - int(20 * self.scale), lambda x: self.buy_clear_two_rows(), 1.1, 1.0),
         ]
 
         # Утилита для автоподгонки текста внутри Label
@@ -1316,20 +1313,18 @@ class blocksGame(RelativeLayout):
         if hasattr(self, 'original_redraw'):
             self.redraw = self.original_redraw
 
-
     def _handle_gost_mode(self):
-        if (self.gost_mode_settings or {}).get('steps_to_disappear') is not None:
+        """Обработка Ghost режима в игровом цикле (гравитация)."""
+        settings_g = self.gost_mode_settings or {}
+        if settings_g.get('steps_to_disappear') is None:
             return
-        """Обработка Ghost режима в игровом цикле"""
         if not hasattr(self, 'piece_spawn_time'):
             self.piece_spawn_time = Clock.get_time()
-                    
-        elapsed = Clock.get_time() - self.piece_spawn_time
-        # Используем steps_to_disappear вместо disappear_time
-        steps_needed = self.gost_mode_settings.get('steps_to_disappear', 5)
+        steps_needed = settings_g.get('steps_to_disappear', 5)
         if self.gost_step_count >= steps_needed:
             self.is_visible = False
             self.redraw()
+
 
     def spawn_new_piece(self):
         if hasattr(self, 'game_over') and self.game_over:
@@ -1418,14 +1413,10 @@ class blocksGame(RelativeLayout):
             if hasattr(self, 'gost_mode_settings'):
                 steps_needed = self.gost_mode_settings.get('steps_to_disappear', 5)
                 if self.gost_step_count >= steps_needed:
-                    Clock.schedule_once(
-                        lambda dt: setattr(self, 'is_visible', False), 
-                        self.gost_mode_settings['disappear_time']
-                    )
+                    delay = self.gost_mode_settings.get('disappear_time', 1.5)
+                    Clock.schedule_once(lambda dt: setattr(self, 'is_visible', False), delay)
 
-        # Проверка на game over (касание при появлении)
-        if not self.can_move(0, 0):
-            self.show_game_over()
+        
 
     
     def buy_swap_piece(self):
@@ -1484,7 +1475,11 @@ class blocksGame(RelativeLayout):
             pass
 
         self.settings_opener = 'game'
-        self.parent.parent.current = 'settings'
+        try:
+            from kivy.app import App
+            App.get_running_app().root.current = 'settings'
+        except Exception as e:
+            print("open_settings_from_game failed:", e)
 
     
     def clear_buttons(self):
@@ -1550,15 +1545,11 @@ class blocksGame(RelativeLayout):
     def update(self, dt):
         if self.start_screen_active or self.paused or not self.game_started:
             return
-            
-        if self.mode == 'gost':
-            self._handle_gost_mode()
-            return
-            
         now = Clock.get_time()
         if not hasattr(self, 'last_move_time'):
             self.last_move_time = now
-            
+        if self.mode == 'gost':
+            self._handle_gost_mode()
         if now - self.last_move_time >= self.fall_speed:
             self.last_move_time = now
             self.move(0, 1)
@@ -2339,7 +2330,7 @@ class blocksGame(RelativeLayout):
         if hasattr(self, '_session_loaded'):
             delattr(self, '_session_loaded')
         
-        self.debug_clear_lines = True   # включаем отладочный вывод (если используешь его в clear_lines)
+        self.debug_clear_lines = False   # включаем отладочный вывод (если используешь его в clear_lines)
         if not hasattr(self, '_invisible_cells'):
             self._invisible_cells = set()
         
@@ -2651,7 +2642,14 @@ class blocksGame(RelativeLayout):
                 pass
             self._play_timer = None
 
-def get_blocks_screen(switch_to_menu, mode='normal'):
-    game = blocksGame(switch_to_menu)
-    game.set_game_mode(mode)
+def get_blocks_screen(switch_cb, mode='normal'):
+    game = blocksGame(switch_cb)
+    game.mode = mode
+    if mode == 'gost':
+        game.set_gost_level(getattr(game, 'gost_level', 1))
+    elif mode == 'lightning':
+        game.speed_level = 11   # ← добавить
+    else:
+        game.speed_level = 1
+    game.update_fall_speed()
     return game

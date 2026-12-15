@@ -28,7 +28,7 @@ source.include_exts = py,png,jpg,kv,atlas,mp3
 #source.exclude_exts = spec
 
 # (list) List of directory to exclude (let empty to not exclude anything)
-#source.exclude_dirs = tests, bin, venv
+source.exclude_dirs = tests, bin, venv, venv_buildozer
 
 # (list) List of exclusions using pattern matching
 # Do not prefix with './'
@@ -43,7 +43,8 @@ version = 0.1
 
 # (list) Application requirements
 # comma separated e.g. requirements = sqlite3,kivy
-requirements = python3,kivy==2.2.1
+requirements = python3,kivy,pyjnius,android
+
 android.enable_cython = True
 
 # (str) Custom source folders for requirements
@@ -102,26 +103,27 @@ fullscreen = 1
 
 # (list) Permissions
 # (See https://python-for-android.readthedocs.io/en/latest/buildoptions/#build-options-1 for all the supported syntaxes and properties)
-android.permissions = android.permission.INTERNET, (name=android.permission.WRITE_EXTERNAL_STORAGE;maxSdkVersion=18), INTERNET, ACCESS_NETWORK_STATE
+android.permissions = INTERNET, ACCESS_NETWORK_STATE
 
 # (list) features (adds uses-feature -tags to manifest)
 #android.features = android.hardware.usb.host
 
 # (int) Target Android API, should be as high as possible.
-android.api = 31
+android.api = 36
 
 # (int) Minimum API your APK / AAB will support.
-android.minapi = 21
+android.minapi = 29
 
 # (int) Android SDK version to use
 #android.sdk = 20
 
 # (str) Android NDK version to use
-android.ndk = 25b
+android.ndk = 28c
+
 #android.ndk_path = /home/deni/Android/android-ndk-r23b
 #android.ndk_path = /home/deni/.buildozer/android/platform/android-sdk/ndk/25.2.9519653
 #p4a.local_ndk_path = /home/deni/.buildozer/android/platform/android-sdk/ndk/25.2.9519653
-p4a.branch = v2023.05.21
+p4a.branch = v2026.05.09
 
 # (int) Android NDK API to use. This is the minimum API your app will support, it should usually match android.minapi.
 #android.ndk_api = 21
@@ -191,8 +193,6 @@ entrypoint = main.py
 android.add_src = android_src
 
 
-android.environ = REWARDED_AD_UNIT_ID=@@REWARDED_AD_UNIT_ID@@
-
 # (list) Android AAR archives to add
 #android.add_aars =
 
@@ -220,7 +220,7 @@ android.gradle_dependencies = com.google.android.gms:play-services-ads:24.2.0
 # (bool) Enable AndroidX support. Enable when 'android.gradle_dependencies'
 # contains an 'androidx' package, or any package from Kotlin source.
 # android.enable_androidx requires android.api >= 28
-#android.enable_androidx = True
+android.enable_androidx = True
 
 # (list) add java compile options
 # this can for example be necessary when importing certain java libraries using the 'android.gradle_dependencies' option
@@ -274,7 +274,7 @@ android.gradle_dependencies = com.google.android.gms:play-services-ads:24.2.0
 #android.wakelock = False
 
 # (list) Android application meta-data to set (key=value format)
-android.meta_data = com.google.android.gms.ads.APPLICATION_ID=@@APPLICATION_ID@@
+android.meta_data = com.google.android.gms.ads.APPLICATION_ID=ca-app-pub-4924532179403631~5459326373
 
 # (list) Android library project to add (will be added in the
 # project.properties automatically.)

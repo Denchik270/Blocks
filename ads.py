@@ -17,44 +17,46 @@ from currency import currency
 MAX_PER_HOUR = 3
 MAX_PER_DAY = 12
 
-# где храним историю показов (по пользователю; у тебя может быть профиль — тут простая реализация)
-HISTORY_FILE = os.path.join(os.path.dirname(__file__), 'ads_history.json')
 
 
 
 
+
+def _history_path():
+    app = App.get_running_app()
+    if app:
+        return os.path.join(app.user_data_dir, 'ads_history.json')
+    # fallback для desktop/тестов
+    return os.path.join(os.path.dirname(__file__), 'ads_history.json')
 
 def _load_history():
     try:
-        with open(HISTORY_FILE, 'r', encoding='utf-8') as f:
+        with open(_history_path(), 'r', encoding='utf-8') as f:
             return json.load(f)
     except Exception:
         return {"timestamps": []}
 
-
 def _save_history(data):
     try:
-        with open(HISTORY_FILE, 'w', encoding='utf-8') as f:
+        with open(_history_path(), 'w', encoding='utf-8') as f:
             json.dump(data, f)
     except Exception:
         pass
 
 
 def _prune_and_count(history, now=None):
-    """Вернуть (timestamps_filtered, count_last_hour, count_today)."""
     now = now or time.time()
     one_hour_ago = now - 3600
-    midnight = time.mktime(time.localtime(now)[:3] + (0, 0, 0, 0, 0, -1))  # 00:00 today (approx)
-    # проще: filter by today using localtime day/month/year
-    l = history.get("timestamps", [])
-    # фильтруем старые
+    # игнорируем будущие таймстемпы (перекос часов) — допуск 60 сек
+    l = [t for t in history.get("timestamps", []) if t <= now + 60]
+
     last_hour = [t for t in l if t >= one_hour_ago]
     today_struct = time.localtime(now)
     def is_today(ts):
         s = time.localtime(ts)
         return (s.tm_year, s.tm_yday) == (today_struct.tm_year, today_struct.tm_yday)
     today = [t for t in l if is_today(t)]
-    # обновим историю to keep only recent (e.g. last 7 days)
+
     cutoff = now - 7 * 24 * 3600
     history["timestamps"] = [t for t in l if t >= cutoff]
     return history, len(last_hour), len(today)
@@ -154,13 +156,7 @@ class AdPopup(Popup):
             self.timer_label.text = f"Closing in: {self.countdown}"
 
     def _on_close_pressed(self, *_):
-        # Считаем просмотр состоявшимся (тест)
         try:
-            # сначала запишем историю просмотров (cooldown)
-            record_ad_watch()
-            # затем начислим монеты тут или делегировать менеджеру (зависит от режима)
-            currency.add(self.reward_amount)
-            # и вызовем external callback, чтобы игра могла обновить UI
             if self.reward_callback:
                 try:
                     self.reward_callback()
@@ -190,21 +186,30 @@ class AdManager:
         self._is_showing = False
         # тестовый popup
         self._popup = None
+        self._pending_reward_cb = None 
 
     
     def is_internet_available(self, host="8.8.8.8", port=53, timeout=3):
+        import socket
+        s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        s.settimeout(timeout)   # локально, не глобально
         try:
-            socket.setdefaulttimeout(timeout)
-            socket.socket(socket.AF_INET, socket.SOCK_STREAM).connect((host, port))
+            s.connect((host, port))
             return True
         except Exception:
             return False
+        finally:
+            try: s.close()
+            except Exception: pass
 
     def show_rewarded(self, on_reward=None, test_fallback=True):
         """
         on_reward: функция без аргументов, вызываемая когда пользователь заработал награду.
         test_fallback: если True и нет android_bridge, откроет тестовый popup.
         """
+        # защита от повторного вызова, пока предыдущая реклама ещё «висит»
+        if self._is_showing:
+            return False, "ad already showing"
         ok, reason = can_watch_ad()
         if not ok:
             popup = Popup(title="Ad", content=Label(text=reason), size_hint=(0.7,0.3))
@@ -223,12 +228,12 @@ class AdManager:
         if self.android_bridge:
             try:
                 self._is_showing = True
-                self.android_bridge.showRewarded()  # <- нужно реализовать в Java
-                # запись просмотра и начисление делаем когда придёт callback из Java
+                self._pending_reward_cb = on_reward    # ← сохранить
+                self.android_bridge.showRewarded()
                 return True, None
             except Exception as e:
+                self._pending_reward_cb = None
                 print("Android bridge show failed:", e)
-                # fallback to popup (далее пойдёт fallback)
 
         # fallback: локальный popup (desktop / тест)
         if test_fallback:
@@ -238,6 +243,13 @@ class AdManager:
             return True, None
 
         return False, "no ad backend"
+
+    def on_android_reward_failed(self):
+        """Вызывается когда реклама не загрузилась/не показалась/закрыта без награды.
+        Сбрасывает флаги, но НИЧЕГО не начисляет и не пишет в лимит."""
+        self._pending_reward_cb = None
+        self._is_showing = False
+        print("[AdManager] reward failed or dismissed without reward")
 
     def _on_test_reward(self, external_cb=None):
         # вызывается когда тестовый popup закончился -> выдаём reward и записываем просмотр
@@ -254,12 +266,16 @@ class AdManager:
     def on_android_reward_received(self):
         record_ad_watch()
         currency.add(self.reward_amount)
-        app = App.get_running_app()
-        if app and hasattr(app, 'refresh_ui_after_reward'):
+
+        # вызвать отложенный callback (это update_game_over_popup_contents и т.п.)
+        cb = self._pending_reward_cb
+        self._pending_reward_cb = None
+        if cb:
             try:
-                app.refresh_ui_after_reward()
-            except Exception:
-                pass
+                cb()
+            except Exception as e:
+                print("on_reward callback failed:", e)
+
         self._is_showing = False
 
 

@@ -15,3 +15,7 @@ venv/
 blocks-venv/
 __pycache__/
 *.pyc
+*.spec
+*.jsonbin/
+.buildozer/
+venv_buildozer/

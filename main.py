@@ -3,7 +3,8 @@ os.environ["KIVY_AUDIO"] = "sdl2"
 
 from daily_tasks import DailyTasksScreen
 
-import hashlib
+from kivy.metrics import dp
+
 from kivy.app import App
 from kivy.uix.screenmanager import ScreenManager, Screen
 from kivy.uix.boxlayout import BoxLayout
@@ -24,109 +25,10 @@ from music_manager import music_manager
 from shop import shop
 from ads import AD_MANAGER
 import random
-from pathlib import Path
-import sys
 
-def get_expected_sha256():
-    """Считывает ожидаемый SHA256 из sha256.txt"""
-    try:
-        path = Path(__file__).parent / "keys/sha256.txt"
-        with open(path, "r", encoding="utf-8") as f:
-            return f.read().strip().replace(":", "").upper()
-    except Exception as e:
-        print(f"⚠️ Не удалось прочитать sha256.txt: {e}")
-        return None
 
-def _sha256_of_file(path):
-    h = hashlib.sha256()
-    with open(path, "rb") as f:
-        for chunk in iter(lambda: f.read(8192), b""):
-            h.update(chunk)
-    return h.hexdigest().upper()
 
-def _apk_path_on_android():
-    """Пытаемся получить путь к APK через pyjnius (работает на Android)."""
-    try:
-        try:
-            from jnius import autoclass
-        except ImportError:
-            autoclass = lambda x: None  # безопасный заглушка
 
-        PythonActivity = autoclass('org.kivy.android.PythonActivity')
-        activity = PythonActivity.mActivity
-        # Попробуем несколько способов получить путь к apk
-        apk_path = None
-        try:
-            apk_path = activity.getPackageCodePath()
-        except Exception:
-            pass
-        if not apk_path:
-            try:
-                ApplicationInfo = autoclass('android.content.pm.ApplicationInfo')
-                app_info = activity.getApplicationInfo()
-                apk_path = app_info.sourceDir
-            except Exception:
-                pass
-        return apk_path
-    except Exception as e:
-        # pyjnius отсутствует (не на Android или не установлено) — возвращаем None
-        # print("pyjnius unavailable:", e)
-        return None
-
-def verify_apk_signature():
-    """
-    Безопасно проверяет SHA256 подпись:
-      - на Android: берёт путь к APK через pyjnius и считает SHA256 APK.
-      - при локальной разработке (не Android) — пропускает проверку (или можно опционально сравнить main.py).
-    """
-    try:
-        expected = get_expected_sha256()
-        if not expected:
-            print("⚠️ Нет эталонного SHA256 — проверка пропущена.")
-            return True
-
-        # Попробуем получить apk_path (только на Android должно сработать)
-        apk_path = _apk_path_on_android()
-
-        if apk_path:
-            # На устройстве сравниваем SHA от самого apk
-            print("ℹ️ Проверяем SHA256 APK по пути:", apk_path)
-            actual = _sha256_of_file(apk_path)
-            print("🧩 Текущий SHA256 (APK):", actual)
-            if actual == expected:
-                print("✅ Подпись APK прошла проверку.")
-                return True
-            else:
-                print("❌ Подпись APK не совпадает!")
-                return False
-        else:
-            # Мы, видимо, в режиме разработки/PC — пропускаем проверку.
-            # (Альтернатива: вычислять SHA main.py и сравнивать с тестовым значением)
-            print("⚠️ APK не найден (не на Android). Пропускаем проверку подписи в режиме разработки.")
-            return True
-
-    except Exception as e:
-        print(f"Ошибка при проверке подписи: {e}")
-        return False
-
-def check_file_integrity():
-    key_files = ["main.py", "config.py", "settings.py", "shop.py", "ads.py", "blocks_game.py"]
-    for file in key_files:
-        path = Path(__file__).parent / file
-        if not path.exists():
-            print(f"⚠️ Файл {file} отсутствует!")
-            sys.exit(0)
-        # Проверяем только контрольную сумму
-        try:
-            with open(path, "rb") as f:
-                data = f.read()
-            # Простая проверка — не пустой ли файл
-            if len(data) < 50:
-                print(f"🚨 Файл {file} подозрительно короткий! Закрытие приложения.")
-                sys.exit(0)
-        except Exception as e:
-            print(f"Ошибка при проверке {file}: {e}")
-            sys.exit(0)
 
 
 
@@ -134,15 +36,62 @@ from kivy.utils import platform
 
 if platform == "android":
     from jnius import autoclass
+    from android import broadcast as android_broadcast
+    from android.broadcast import BroadcastReceiver
+
     PythonActivity = autoclass('org.kivy.android.PythonActivity')
-    AdsBridge = autoclass('org.kivy.yourapp.AdsBridge')  # ⚠️ замени yourapp на имя пакета
+    AdsBridge = autoclass('org.brainup.brainup.AdsBridge')
     bridge = AdsBridge(PythonActivity.mActivity)
-    
+
     from ads import AD_MANAGER
     AD_MANAGER.android_bridge = bridge
 
+    class RewardReceiver(BroadcastReceiver):
+        def __init__(self, callback):
+            BroadcastReceiver.__init__(self)
+            self.callback = callback
 
-Window.size = (480, 800)
+        def on_broadcast(self, context, intent):
+            try:
+                amount = intent.getIntExtra('amount', 0)
+            except Exception:
+                amount = 0
+            try:
+                Clock.schedule_once(lambda dt: self.callback(amount), 0)
+            except Exception as e:
+                print("RewardReceiver schedule error:", e)
+
+    def _deliver_reward_to_app(amount):
+        from kivy.app import App
+        app = App.get_running_app()
+        if app and hasattr(app, 'on_android_reward_received'):
+            try:
+                app.on_android_reward_received(amount)
+            except Exception as e:
+                print("Error in app.on_android_reward_received:", e)
+
+    def register_reward_receiver(app):
+        try:
+            app._reward_receiver = RewardReceiver(_deliver_reward_to_app)
+            app._reward_receiver.start()
+            print("Reward receiver registered")
+        except Exception as e:
+            print("Failed to register reward receiver:", e)
+
+    def unregister_reward_receiver(app):
+        try:
+            receiver = getattr(app, '_reward_receiver', None)
+            if receiver:
+                receiver.stop()
+                app._reward_receiver = None
+                print("Reward receiver unregistered")
+        except Exception as e:
+            print("Failed to unregister reward receiver (ignored):", e)
+
+
+
+if platform not in ("android", "ios"):
+    Window.size = (480, 800)
 
 def refresh_after_ad():
     shop.update_all_tabs()
@@ -291,8 +240,8 @@ class MenuScreen(Screen):
         Clock.schedule_once(lambda dt: music_manager.play_menu_music())
         
         # Кнопка профиля 
-        btn_size = int(50 * Window.width / 480)  # Адаптивный размер
-        
+        btn_size = dp(50)
+
         profile_layout = BoxLayout(size_hint=(1, None), height=btn_size)
         
         # Кнопка help в левом углу
@@ -356,9 +305,9 @@ class MenuScreen(Screen):
         # Кнопка blocks (переименованная в Offline)
         offline_btn = Button(
             text='Game',
-            font_size='24sp',
+            font_size=dp(20),
             size_hint=(1, None),
-            height=80,
+            height=dp(60),
             pos_hint={'center_x': 0.5, 'y': 0.1},
             background_normal='',
             background_down='',
@@ -378,7 +327,7 @@ class MenuScreen(Screen):
         tasks_btn = Button(
             background_normal='assets/tasks_icon.png' if os.path.exists('assets/tasks_icon.png') else '',
             text="Tasks" if not os.path.exists('assets/tasks_icon.png') else "",
-            font_size='20sp',
+            font_size=dp(20),
             size_hint=(None, None),
             size=(btn_size, btn_size),
             background_color=(1,1,1,1),
@@ -390,8 +339,8 @@ class MenuScreen(Screen):
         # Добавьте отображение монет
         self.coin_label = Label(text=f"Coins: {currency.amount}$", 
                               size_hint=(1, None),
-                              height=30,
-                              font_size='16sp')
+                              height=dp(28),
+                              font_size=dp(14))
         self.add_widget(self.coin_label)
         
         self.bind(on_pre_enter=self.update_texts)
@@ -463,12 +412,12 @@ class ModeScreen(Screen):
         # Очищаем layout
         self.layout.clear_widgets()
         
-        title = Label(text="Select mode", font_size='32sp', size_hint=(1, 0.2))
+        title = Label(text="Select mode", font_size=dp(30), size_hint=(1, 0.2))
 
-        btn_normal = Button(text='Normal', font_size='28sp', size_hint=(1, 0.2))
-        btn_invisible = Button(text='Gost', font_size='28sp', size_hint=(1, 0.2))
-        btn_tgm = Button(text='Lightning', font_size='28sp', size_hint=(1, 0.2))
-        back_btn = Button(text='Back', font_size='20sp', size_hint=(1, 0.1))
+        btn_normal = Button(text='Normal', font_size=dp(22), size_hint=(1, None), height=dp(80))
+        btn_invisible = Button(text='Gost', font_size=dp(22), size_hint=(1, None), height=dp(80))
+        btn_tgm = Button(text='Lightning', font_size=dp(22), size_hint=(1, None), height=dp(80))
+        back_btn = Button(text='Back', font_size=dp(18), size_hint=(1, None), height=dp(60))
 
         # Используем self.layout
         self.layout.add_widget(title)
@@ -563,9 +512,6 @@ class MainApp(App):
                 print("Ошибка при восстановлении громкости:", e)
 
     def build(self):
-        if not verify_apk_signature():
-            print("❌ Приложение остановлено: неверная подпись APK.")
-            sys.exit(0)  # Закрываем приложение
         settings.load()
         currency.load()
         sm = ScreenManager()
@@ -573,9 +519,16 @@ class MainApp(App):
         sm.add_widget(SplashScreen(name='splash'))
         
         def switch_to_menu():
-            if self.has_pieces_on_bottom():
-                self.save_game_session()
-                self.paused = True
+            try:
+                blocks_screen = sm.get_screen('blocks')
+                for child in blocks_screen.children:
+                    if hasattr(child, 'has_pieces_on_bottom') and hasattr(child, 'save_game_session'):
+                        if child.has_pieces_on_bottom():
+                            child.save_game_session()
+                            child.paused = True
+                        break
+            except Exception as e:
+                print("switch_to_menu check failed:", e)
             sm.current = 'menu'
 
         sm.add_widget(MenuScreen(name='menu'))
@@ -615,16 +568,53 @@ class MainApp(App):
                         break
             except Exception:
                 pass
+    
+    def on_start(self):
+        # Регистрируем BroadcastReceiver на Android
+        try:
+            from kivy.utils import platform as _plat
+            if _plat == 'android':
+                # register_reward_receiver импортирован выше (если платформа == android)
+                try:
+                    register_reward_receiver(self)
+                except Exception as e:
+                    print("register_reward_receiver failed:", e)
+        except Exception:
+            pass
+
+    def on_stop(self):
+        # Отписываем receiver при завершении
+        try:
+            from kivy.utils import platform as _plat
+            if _plat == 'android':
+                try:
+                    unregister_reward_receiver(self)
+                except Exception as e:
+                    print("unregister_reward_receiver failed:", e)
+        except Exception:
+            pass
+
+    def on_android_reward_received(self, amount):
+        try:
+            amount_int = int(amount)
+            from ads import AD_MANAGER
+            if amount_int <= 0:
+                # Реклама не загрузилась или закрыта без награды — просто сбрасываем флаг
+                AD_MANAGER._is_showing = False
+                AD_MANAGER._pending_reward_cb = None
+                return
+
+            # Начисляем фиксированную награду (10 монет из AD_MANAGER.reward_amount)
+            AD_MANAGER.on_android_reward_received()
+            try:
+                refresh_after_ad()
+            except Exception:
+                pass
+        except Exception as e:
+            print("Error in on_android_reward_received:", e)
 
 
 
-
-def ensure_saves_dir():
-    saves_dir = Path(__file__).parent / 'saves'
-    if not saves_dir.exists():
-        saves_dir.mkdir()
 
 if __name__ == '__main__':
-    ensure_saves_dir()
-    check_file_integrity()
     MainApp().run()
